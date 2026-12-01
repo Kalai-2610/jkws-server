@@ -1,0 +1,16 @@
+services:
+  jwks-server:
+    build: .
+    container_name: jwks-server
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      KEY_FILE: /app/data/keys.json
+    volumes:
+      - jwks_keys:/app/data
+
+volumes:
+  jwks_keys:
