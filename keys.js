@@ -99,3 +99,19 @@ export function getPublicJwks() {
 		keys: keyStore.filter((k) => k.publicJwk).map((k) => k.publicJwk)
 	};
 }
+
+// Return active and retiring HS256 secrets (for internal admin/trusted services only)
+export function getHsSecrets() {
+  return {
+    keys: keyStore
+      .filter((k) => k.alg === 'HS256')
+      .map((k) => ({
+        kid: k.kid,
+        alg: k.alg,
+        status: k.status,
+        expiresAt: k.expiresAt || null,
+        secret: k.privateJwk.k, // Base64url-encoded symmetric secret
+        jwk: k.privateJwk,
+      })),
+  };
+}

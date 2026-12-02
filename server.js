@@ -3,12 +3,12 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import * as jose from 'jose';
-import { initKeys, rotateKeys, cleanupExpiredKeys, getSigningKey, getVerificationKey, getPublicJwks } from './keys.js';
+import { initKeys, rotateKeys, cleanupExpiredKeys, getSigningKey, getVerificationKey, getPublicJwks, getHsSecrets } from './keys.js';
 import rateLimit from 'express-rate-limit';
 
 const app = express();
 
-const { PORT = 3000, ISSUER, AUDIENCE, ADMIN_SECRET } = process.env;
+const { PORT = 3000, ISSUER, ADMIN_SECRET } = process.env;
 const ALLOWED_ALGS = ['ES256', 'RS256', 'HS256'];
 const RESERVED_CLAIMS = ['iss', 'aud', 'exp', 'iat', 'nbf', 'sub', 'jti'];
 const MAX_EXPIRES_MINS = 24 * 60; // 1440 minutes (24 hours) max
@@ -61,13 +61,26 @@ app.get('/.well-known/jwks.json', (req, res) => {
 	res.json(getPublicJwks());
 });
 
-// 6. Issue a Signed Token
+// 6. Protected Admin Endpoint to Retrieve HS256 Secret(s)
+app.get('/admin/hs-secret', adminLimiter, (req, res) => {
+  if (req.headers['x-admin-secret'] !== ADMIN_SECRET) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  res.set('Cache-Control', 'no-store'); // Never cache secrets in proxies/browsers
+  res.json(getHsSecrets());
+});
+
+// 7. Issue a Signed Token
 app.post('/token', authLimiter, async (req, res, next) => {
 	try {
-		const { alg, sub, claims = {}, expiresIn = 15, notBeforeIn = 0 } = req.body;
+		const { alg, sub, aud, claims = {}, expiresIn = 15, notBeforeIn = 0 } = req.body;
 
 		if (!sub) return res.status(400).json({ error: 'sub (user ID) is required' });
-		if (!alg) {
+		if (!aud || (typeof aud !== 'string' && !Array.isArray(aud))) {
+      return res.status(400).json({ error: 'aud must be a non-empty string or array of strings' });
+    }
+        if (!alg) {
 			return res.status(400).json({ error: 'alg is required' });
 		}
 		if (!ALLOWED_ALGS.includes(alg)) {
@@ -99,7 +112,7 @@ app.post('/token', authLimiter, async (req, res, next) => {
 			.setProtectedHeader({ alg, kid })
 			.setSubject(sub)
 			.setIssuer(ISSUER)
-			.setAudience(AUDIENCE)
+			.setAudience(aud)
 			.setIssuedAt(nowSeconds)
 			.setNotBefore(nbfSeconds)
 			.setExpirationTime(nowSeconds + expiresIn * 60)
@@ -111,9 +124,9 @@ app.post('/token', authLimiter, async (req, res, next) => {
 	}
 });
 
-// 7. Verify a Token
+// 8. Verify a Token
 app.post('/verify', authLimiter, async (req, res) => {
-	const { token } = req.body;
+	const { token, aud } = req.body;
 	if (!token) return res.status(400).json({ error: 'token is required' });
 
 	try {
@@ -130,7 +143,7 @@ app.post('/verify', authLimiter, async (req, res) => {
 		const { payload } = await jose.jwtVerify(token, keyRecord.cryptoKey, {
 			algorithms: [alg],
 			issuer: ISSUER,
-			audience: AUDIENCE,
+			audience: aud,
             clockTolerance: 5
 		});
 
@@ -154,7 +167,7 @@ app.post('/admin/rotate', adminLimiter, async (req, res, next) => {
 	}
 });
 
-// Global Error Handler (prevents leaking stack traces)
+// 9. Global Error Handler (prevents leaking stack traces)
 app.use((err, req, res, _next) => {
 	console.error(err);
 	res.status(500).json({ error: 'Internal server error' });
