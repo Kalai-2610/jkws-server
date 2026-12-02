@@ -21,9 +21,9 @@ app.use(express.json({ limit: '10kb' }));
 // Trust reverse proxy (Nginx, Cloudflare, AWS ALB) for accurate client IPs
 app.set('trust proxy', 1);
 
-// 1. General limiter for all routes (100 requests per 15 mins)
+// 1. General limiter for all routes (100 requests per minute)
 const generalLimiter = rateLimit({
-	windowMs: 15 * 60 * 1000,
+	windowMs: 60 * 1000,
 	max: 100,
 	standardHeaders: true,
 	legacyHeaders: false,
@@ -39,21 +39,21 @@ const authLimiter = rateLimit({
 	message: { error: 'Rate limit exceeded for token operations.' }
 });
 
-// 3. Strict limiter for /admin/rotate (5 requests per hour)
+// 3. Strict limiter for /admin/rotate (5 requests per minute)
 const adminLimiter = rateLimit({
-	windowMs: 60 * 60 * 1000,
+	windowMs: 60 * 1000,
 	max: 5,
 	standardHeaders: true,
 	legacyHeaders: false,
 	message: { error: 'Too many rotation attempts.' }
 });
 
-app.use(generalLimiter);
-
 // 4. Health Check (for Docker / Load Balancers)
 app.get('/health', (req, res) => {
 	res.json({ status: 'ok' });
 });
+
+app.use(generalLimiter);
 
 // 5. Public JWKS Endpoint
 app.get('/.well-known/jwks.json', (req, res) => {
